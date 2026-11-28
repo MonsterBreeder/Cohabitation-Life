@@ -40,7 +40,7 @@
           <text class="footprint-page__hero-note">把一起走过的地方，慢慢留在地图上</text>
         </view>
         <view class="footprint-page__actions">
-          <wd-button v-if="lifeChatEnabled" size="small" plain round @click="goChat">
+          <wd-button v-if="showLifeChat" size="small" plain round @click="goChat">
             <text data-testid="footprint-life-chat">一句话记足迹</text>
           </wd-button>
           <wd-button size="small" round icon="add" @click="goAdd">新增足迹</wd-button>
@@ -225,6 +225,8 @@ import { buildFootprintMarkers, formatFootprintVisitDate, type FootprintViewMode
 
 const authStore = useAuthStore()
 const householdStore = useHouseholdStore()
+// 云端确认入口开放后才显示足迹助手。
+const showLifeChat = computed(() => lifeChatEnabled && householdStore.optionalEntriesEnabled)
 const footprintStore = useFootprintStore()
 const { household } = storeToRefs(householdStore)
 const {
@@ -370,6 +372,7 @@ function goAdd(): void {
 
 /** 足迹页专用入口保留地图模式和当前位置，不开启定位。 */
 function goChat(): void {
+  if (!showLifeChat.value) return
   uni.navigateTo({ url: lifeChatUrl('footprint') })
 }
 function goDetail(entryId: string): void {

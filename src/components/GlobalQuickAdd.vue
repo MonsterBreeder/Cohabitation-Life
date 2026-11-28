@@ -31,7 +31,7 @@
           <view class="global-quick-add__stack">
             <!-- 两个按钮同用原加号定位，展开手动菜单时聊天让出这列。 -->
             <view
-              v-if="lifeChatEnabled && !active"
+              v-if="showLifeChat && !active"
               class="global-quick-add__chat"
               role="button"
               aria-label="打开睦录助手"
@@ -76,6 +76,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
+import { useHouseholdStore } from '../store/modules/household'
 import { lifeChatEnabled, lifeChatUrl } from '../utils/life-chat-entry'
 // #ifdef H5
 import { lifeChatPresented } from '../utils/life-chat-entry'
@@ -101,6 +102,9 @@ const props = withDefaults(defineProps<Props>(), {
 // 展开与跳转锁只属于当前页面实例，不进入全局状态，返回页面后可继续正常使用。
 const active = shallowRef(false)
 const navigating = shallowRef(false)
+// 仅聊天按钮使用统一开关，手动新增仍由页面自己的状态控制。
+const householdStore = useHouseholdStore()
+const showLifeChat = computed(() => lifeChatEnabled && householdStore.optionalEntriesEnabled)
 const canRender = computed(() => {
   // #ifdef H5
   if (lifeChatPresented.value) return false
@@ -135,7 +139,7 @@ function toggleMenu(): void {
 
 /** 两个浮动入口复用同一跳转锁，连点也只会打开一个页面。 */
 function openLifeChat(): void {
-  if (!canRender.value || active.value || navigating.value) return
+  if (!showLifeChat.value || !canRender.value || active.value || navigating.value) return
   navigating.value = true
   uni.navigateTo({
     url: lifeChatUrl('all'),

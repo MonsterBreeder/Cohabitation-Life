@@ -238,7 +238,7 @@ import LifeChatWelcome from './components/LifeChatWelcome.vue'
 const household = useHouseholdStore()
 const homeId = household.household?.id ?? ''
 const scope = shallowRef<LifeChatScope>('all')
-const enabled = lifeChatEnabled && Boolean(homeId)
+const enabled = lifeChatEnabled && Boolean(homeId) && household.optionalEntriesEnabled
 const client = createLifeChatClient(homeId, undefined, lifeChatPreview)
 const chat = useLifeChat(client, () => scope.value)
 const {

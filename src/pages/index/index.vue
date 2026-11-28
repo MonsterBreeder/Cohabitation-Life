@@ -1,5 +1,5 @@
 <template>
-  <view class="home-page" :class="{ 'home-page--chat': lifeChatEnabled }">
+  <view class="home-page" :class="{ 'home-page--chat': showLifeChat }">
     <wd-toast />
 
     <!-- 加载态：转圈 + 标准文案（与全站 loading 风格统一；方案 2 全站统一为转圈） -->
@@ -67,10 +67,10 @@
 
       <!-- 事项区：单成员 / 双成员家庭都用同一套——只是单成员没有 "完成记录" 链接。
            不再把单成员锁在外面"等邀请另一半"——一个人也能记下自己的事。 -->
-      <view v-if="taskCurrent || lifeChatEnabled" class="home-tasks">
+      <view v-if="taskCurrent || showLifeChat" class="home-tasks">
         <!-- 有事项时嵌入首组标题，空列表或加载失败时仍保留同排的栏目入口。 -->
         <TaskList v-if="taskCurrent && hasAnyOpenTask" :current="taskCurrent" @press="onPressTask">
-          <template v-if="lifeChatEnabled" #action>
+          <template v-if="showLifeChat" #action>
             <wd-button
               variant="text"
               size="small"
@@ -82,7 +82,7 @@
             </wd-button>
           </template>
         </TaskList>
-        <view v-else-if="lifeChatEnabled" class="home-tasks__heading">
+        <view v-else-if="showLifeChat" class="home-tasks__heading">
           <text class="home-tasks__title">事项</text>
           <wd-button
             variant="text"
@@ -154,10 +154,13 @@ import type { CurrentTasks } from '../../types/task'
 const authStore = useAuthStore()
 /** 从首页事项区只打开事项助手。 */
 function goTaskChat(): void {
+  if (!showLifeChat.value) return
   uni.navigateTo({ url: lifeChatUrl('task') })
 }
 
 const householdStore = useHouseholdStore()
+// 和原记账入口使用同一个已确认的设置。
+const showLifeChat = computed(() => lifeChatEnabled && householdStore.optionalEntriesEnabled)
 const taskStore = useTaskStore()
 const ledgerStore = useLedgerStore()
 const footprintStore = useFootprintStore()
