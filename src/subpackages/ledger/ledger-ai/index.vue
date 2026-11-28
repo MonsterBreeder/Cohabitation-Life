@@ -13,6 +13,11 @@
       <text class="ledger-ai-page__state-copy">问账本只会查询当前家庭的共同账目。</text>
     </view>
 
+    <view v-else-if="!householdStore.optionalEntriesEnabled" class="ledger-ai-page__state">
+      <text class="ledger-ai-page__state-title">问账本暂未开放</text>
+      <wd-button plain @click="declineConsent">返回账本</wd-button>
+    </view>
+
     <view v-else-if="!consentAccepted" class="ledger-ai-page__consent" data-testid="ledger-ai-consent">
       <wd-icon name="message" size="72rpx" color="#267A5A" />
       <text class="ledger-ai-page__consent-title">开始前，请了解数据用途</text>
@@ -130,12 +135,13 @@ function token(prefix: string): string { return `${prefix}_${Date.now()}_${Math.
 function fillExample(example: string): void { question.value = example }
 function declineConsent(): void { uni.navigateBack() }
 async function acceptConsent(): Promise<void> {
+  if (!householdStore.optionalEntriesEnabled) return
   uni.setStorageSync(LEDGER_AI_CONSENT_VERSION, true)
   consentAccepted.value = true
   await loadStatus()
 }
 async function loadStatus(): Promise<void> {
-  if (!householdId.value) return
+  if (!householdId.value || !householdStore.optionalEntriesEnabled) return
   setLedgerAiCloudContext(householdId.value)
   loadingStatus.value = true
   serviceMessage.value = ''
@@ -154,7 +160,7 @@ async function scrollToLatest(): Promise<void> {
   scrollTarget.value = submitting.value ? 'ledger-ai-loading-message' : messages.value[messages.value.length - 1]?.id || ''
 }
 async function submitQuestion(): Promise<void> {
-  if (submitting.value || !serviceReady.value) return
+  if (submitting.value || !serviceReady.value || !householdStore.optionalEntriesEnabled) return
   const validation = validateLedgerAiQuestion(question.value)
   if (!validation.valid) { uni.showToast({ title: validation.message, icon: 'none' }); return }
   const submittedQuestion = validation.value
@@ -219,10 +225,10 @@ async function openCandidate(sourceRef: string): Promise<void> {
 
 onLoad(async () => {
   loadingStatus.value = true
-  // 正常从账本首页进入时家庭已存在；直接打开分包页时主动补读，避免误显示“需要先有家”。
-  if (!householdId.value) await householdStore.loadCurrent({ preserveExisting: true })
+  // 从旧地址进入时也从云端确认当前家庭和入口开关。
+  await householdStore.loadCurrent({ preserveExisting: true })
   consentAccepted.value = uni.getStorageSync(LEDGER_AI_CONSENT_VERSION) === true
-  if (consentAccepted.value && householdId.value) await loadStatus()
+  if (consentAccepted.value && householdId.value && householdStore.optionalEntriesEnabled) await loadStatus()
   else loadingStatus.value = false
 })
 </script>

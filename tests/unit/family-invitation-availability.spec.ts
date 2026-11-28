@@ -7,6 +7,10 @@ jest.mock('wx-server-sdk', () => ({
 }), { virtual: true })
 jest.mock('@cloudbase/node-sdk', () => ({}), { virtual: true })
 jest.mock('@cloudbase/node-sdk/lib/storage', () => ({}), { virtual: true })
+jest.mock('../../cloudfunctions/life-chat/ai-center-life-chat-runtime.cjs', () => ({
+  lifeChatVersion: 1,
+  understandCloudLifeChat: jest.fn(),
+}), { virtual: true })
 
 const ownerKey = identityKey('owner')
 const memberKey = identityKey('member')
@@ -44,6 +48,7 @@ function identityKey(openId: string): string {
 }
 
 const { main } = require('../../cloudfunctions/household/index')
+const { main: chatMain } = require('../../cloudfunctions/life-chat/index')
 
 beforeEach(() => {
   mockOpenId = 'owner'
@@ -91,4 +96,39 @@ it.each([false, true])('开关为 %s 时，两位成员仍能读取同一家庭�
   expect(owner.household.members.map((entry: { isSelf: boolean }) => entry.isSelf)).toEqual([true, false])
   expect(member.household.members.map((entry: { isSelf: boolean }) => entry.isSelf)).toEqual([false, true])
   expect(readSettings).toHaveBeenCalledTimes(2)
+})
+
+it('同一开关切换聊天入口，关闭后仍能核对原操作', async () => {
+  // 使用虚构凭据，只跑状态、拒绝和回执查回，不发模型消息。
+  const env = jest.replaceProperty(process, 'env', {
+    ...process.env,
+    LIFE_CHAT_ENABLED: '1',
+    LIFE_CHAT_HOUSEHOLD: 'home-test',
+    LIFE_CHAT_DAILY_MAX_REQUESTS: '50',
+    LIFE_CHAT_SECRET: 'fixture-signing-secret-not-for-production',
+    DEEPSEEK_API_KEY: 'fixture-model-config',
+  })
+  try {
+    const status = { action: 'status', householdId: 'home-test' }
+    settings = null
+    expect(await chatMain(status)).toEqual({ kind: 'disabled' })
+    settings = { enabled: 'true' }
+    expect(await chatMain(status)).toEqual({ kind: 'disabled' })
+    settings = { enabled: true }
+    expect(await chatMain(status)).toEqual({ kind: 'ready', version: 1 })
+    readSettings.mockRejectedValueOnce(new Error('读取超时'))
+    expect(await chatMain(status)).toEqual({ kind: 'disabled' })
+    settings = { enabled: false }
+    expect(await chatMain({ ...status, action: 'ask', text: '测试话语' })).toEqual({ kind: 'disabled' })
+    expect(await chatMain({ ...status, action: 'confirm' })).toEqual({ kind: 'disabled' })
+    const readCount = readSettings.mock.calls.length
+    expect(await chatMain({
+      ...status,
+      action: 'recover',
+      operationId: '30cb8afb-3acd-4528-bc90-93e724c23832',
+    })).toEqual({ kind: 'unknown' })
+    expect(readSettings).toHaveBeenCalledTimes(readCount)
+  } finally {
+    env.restore()
+  }
 })
