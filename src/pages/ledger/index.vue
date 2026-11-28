@@ -44,6 +44,7 @@
           <text class="ledger-home__month-label">{{ monthLabel }}</text>
           <view class="ledger-home__overview-actions">
             <view
+              v-if="householdStore.optionalEntriesEnabled"
               class="ledger-home__ai-entry"
               :data-testid="aiEntry.dataTestId"
               role="button"
@@ -577,6 +578,7 @@ function onPressStats(): void {
 
 /** 进入独立问账页，不清空当前月份、日期和其他筛选。 */
 function onPressLedgerAi(): void {
+  if (!householdStore.optionalEntriesEnabled) return
   uni.navigateTo({ url: lifeChatEnabled ? lifeChatUrl('ledger') : LEDGER_AI_ENTRY_URL })
 }
 
@@ -697,6 +699,8 @@ onLoad(() => {
 
 onShow(async () => {
   if (householdId.value) {
+    // 从其他页面返回时重新确认入口开关，复用当前已展示的家庭资料。
+    void householdStore.loadCurrent({ preserveExisting: true })
     ledgerStore.setHouseholdContext(householdId.value, '')
     await reload()
   }
