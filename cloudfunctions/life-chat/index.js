@@ -6,6 +6,7 @@ const { createChatStore, readDocument, ChatWriteError } = require('./chat-store'
 const { createChatLedger } = require('./ledger-repository')
 const { createChatCredentials } = require('./credentials')
 const { createChatMutations } = require('./mutations')
+const { createTaskRepository } = require('../task/index')
 const { handlePreviewDraft } = require('../ledger/index')
 const { reservePreviewRequest } = require('./preview-usage')
 
@@ -66,6 +67,9 @@ exports.main = async function main(event, context) {
       credentials: createChatCredentials(secret),
       mutations: createChatMutations(db, { store, household, identityKey, openId: OPENID, openapi: cloud.openapi }),
       ledger: createChatLedger(db, household, identityKey),
+      taskRepository: createTaskRepository(db),
+      identityKey,
+      householdId,
       now: Date.now,
       interpret: async (input) => {
         const signal = AbortSignal.timeout(input.timeoutMs)

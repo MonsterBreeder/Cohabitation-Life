@@ -51,7 +51,7 @@
             </template>
           </view>
           <template v-if="ledger && ledgerState">
-            <view v-for="item in ledgerState.messages" :key="item.id" class="life-chat__message">
+            <view v-for="item in ledgerMessages" :key="item.id" class="life-chat__message">
               <view v-if="item.kind !== 'user'" class="life-chat__sender">
                 <image class="life-chat__logo" src="/static/brand/logo.png" mode="aspectFit" />
                 <text>睦录</text>
@@ -257,6 +257,10 @@ const {
 const recoveredWhileClosed = computed(() => messages.value.at(-1)?.result)
 const ledger = shallowRef<ReturnType<typeof useLedgerDraft> | null>(null)
 const ledgerState = computed(() => ledger.value?.state)
+// 首句已经出现在聊天里，记账保留它以便重试，只显示后续内容。
+const ledgerMessages = computed(() =>
+  ledgerState.value?.messages.filter((item) => item.kind !== 'user' || !item.shownInChat),
+)
 const ledgerBusy = computed(() => ledger.value?.busy.value ?? false)
 const editId = shallowRef('')
 const keyboard = shallowRef(0)
@@ -321,7 +325,7 @@ watch(chat.draftInput, async (input) => {
     if (disposed || ledger.value !== flow) return
     flow.setText(input)
     await flow.send()
-    if (flow.state.consentText) await flow.acceptConsent()
+    if (flow.state.consentText) await flow.acceptConsent({ shownInChat: true })
   } catch {
     error.value = '一句话记账暂时不可用，可以回到原页面手动记账。'
   }

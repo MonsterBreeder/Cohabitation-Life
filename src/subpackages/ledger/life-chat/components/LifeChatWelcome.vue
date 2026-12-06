@@ -59,6 +59,7 @@ const emit = defineEmits<{ choose: [text: string] }>()
 const lookup = { title: '查账', text: '本月餐饮花了多少', icon: 'book', tone: 'mint' }
 const bookkeeping = { title: '记账', text: '昨天我午饭花了 50 元', icon: 'book', tone: 'mint' }
 const task = { title: '记事项', text: '记一下周五交电费', icon: 'edit', tone: 'sand' }
+const taskList = { title: '查事项', text: '看当前的事项列表', icon: 'list', tone: 'mint' }
 const footprint = { title: '记足迹', text: '记一下昨天去了西湖', icon: 'location', tone: 'peach' }
 
 const welcomes = {
@@ -76,9 +77,9 @@ const welcomes = {
   },
   task: {
     title: '记下一件小事',
-    copy: '可以新增事项，\n也能修改或删除已有事项。',
+    copy: '可以查看和新增事项，\n也能修改或删除已有事项。',
     art: '/static/warm-life/scenes/empty-tasks.png',
-    examples: [task],
+    examples: [task, taskList],
   },
   footprint: {
     title: '最近去了哪里？',
