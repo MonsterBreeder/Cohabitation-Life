@@ -104,12 +104,36 @@ suite('睦录统一聊天', () => {
             placesCursor: null,
             showPreJoinHistoryNotice: false,
           })
+        if (name === 'ledgerBookkeeping' && data.householdId === id) {
+          if (data.action === 'getDraftAvailability') return respond({ status: 'DRAFT_AVAILABILITY', available: true })
+          if (data.action === 'listBatches') return respond({ status: 'BATCH_LIST', batches: [] })
+          if (data.action === 'understandDraft') {
+            const day = '2026-12-06'
+            return respond({
+              status: 'DRAFT_READY', sealed: 'fixture-sealed', question: '',
+              draft: {
+                id: data.draftId, revision: 1, anchorDay: day, expiresAt: Date.now() + 900_000,
+                entries: [['bike', 188, '小电驴'], ['train', 300, '地铁']].map(([entryId, amountCents, note]) => ({
+                  id: entryId, amountCents, note, type: 'expense', date: day, categoryKey: 'c1', memberKey: 'm1', mealPeriod: null,
+                })),
+              },
+              categories: [{ key: 'c1', name: '交通', dining: false }],
+              members: [{ key: 'm1', name: '虚构用户', self: true }],
+            })
+          }
+        }
         if (name !== 'life-chat' || data.householdId !== id)
           return respond({ status: 'TEMPORARY_FAILURE', retryable: false })
         fixture.actions.push(data.action)
         if (data.action === 'status') return respond({ kind: 'ready', version: 1 })
         if (data.action === 'open' && data.consent === 1)
           return respond({ kind: 'opened', sessionId: 'fixture-life-chat' })
+        if (data.action === 'ask' && data.text.startsWith('小电驴花了')) {
+          return respond({ kind: 'ledger_draft', text: data.text })
+        }
+        if (data.action === 'ask' && data.text === '我现在记录了什么事项了') {
+          return respond({ kind: 'answer', message: '当前事项（1 项）\n1. 交电费 · 2026-12-11 截止', candidates: [] })
+        }
         if (data.action === 'ask' && data.text.includes('32'))
           return respond({
             kind: 'confirm',
@@ -288,6 +312,36 @@ suite('睦录统一聊天', () => {
       await program.screenshot({ path: process.env.MULU_LIFE_CHAT_SCREENSHOT })
     await program.navigateBack()
   }, 45_000)
+
+  test('记账首句只显示一次，可以直接核对两笔消费', async () => {
+    const page = await program.navigateTo('/subpackages/ledger/life-chat/index?scope=all')
+    try {
+      const text = '小电驴花了1.88，地铁花了3'
+      await ask(page, text)
+      await tap(page, 'life-chat-consent')
+      await wait(page, '[data-testid="smart-draft-confirm"]')
+      const bubbles = await page.$$('.life-chat__bubble--mine')
+      expect(await Promise.all(bubbles.map((bubble) => bubble.text()))).toEqual([text])
+      expect(await (await wait(page, '[data-testid="smart-draft-entry-0"]')).text()).toContain('小电驴')
+      expect(await (await wait(page, '[data-testid="smart-draft-entry-1"]')).text()).toContain('地铁')
+      expect((await state()).writes).toBe(0)
+    } finally {
+      await program.navigateBack()
+    }
+  })
+
+  test('从事项助手发送列表问题后直接显示事项名称和截止日', async () => {
+    const page = await program.navigateTo('/subpackages/ledger/life-chat/index?scope=task')
+    try {
+      await ask(page, '我现在记录了什么事项了')
+      await tap(page, 'life-chat-consent')
+      const answer = await wait(page, '[data-testid="life-chat-answer"]')
+      expect(await answer.text()).toContain('交电费 · 2026-12-11 截止')
+      expect((await state()).actions).toEqual(['status', 'open', 'ask'])
+    } finally {
+      await program.navigateBack()
+    }
+  })
 
   test('逐一点击三个栏目入口，打开对应聊天并返回原页', async () => {
     await program.navigateTo('/pages/index/index')

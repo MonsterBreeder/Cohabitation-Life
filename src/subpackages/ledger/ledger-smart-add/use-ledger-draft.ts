@@ -24,7 +24,8 @@ export interface DraftDisplay {
 
 /** 聊天里的历史卡和回执只用于显示，动作始终交回当前流程。 */
 export type BookkeepingMessage =
-  | { id: string; kind: 'user' | 'assistant'; text: string }
+  | { id: string; kind: 'user'; text: string; shownInChat?: boolean }
+  | { id: string; kind: 'assistant'; text: string }
   | { id: string; kind: 'draft'; display: DraftDisplay }
   | { id: string; kind: 'receipt'; result: BatchResult; display: DraftDisplay | null }
 
@@ -194,16 +195,16 @@ export function useLedgerDraft(client: DraftCloud) {
     state.consentText = ''
   }
 
-  /** 只有说明卡上的同意动作能第一次发送原话。 */
-  async function acceptConsent(): Promise<void> {
+  /** 同意后首次发送；从统一聊天移交时保留原话供重试，页面只展示一次。 */
+  async function acceptConsent(options?: { shownInChat: boolean }): Promise<void> {
     if (!canCompose.value || !state.consentText || state.consentText !== state.text) return
     state.consent = true
     state.consentText = ''
-    await send()
+    await send(undefined, options?.shownInChat)
   }
 
   /** 发出或重试一条气泡。用已验证的当前草稿续接，聊天记录本身不发送。 */
-  async function send(retryId?: string): Promise<void> {
+  async function send(retryId?: string, shownInChat = false): Promise<void> {
     if (closed || !canCompose.value) return
     const failed =
       retryId && retryId === state.failedMessage
@@ -221,7 +222,12 @@ export function useLedgerDraft(client: DraftCloud) {
       return
     }
     if (confirmationReply.test(text.trim())) {
-      state.messages.push({ id: draftRequestId(), kind: 'user', text })
+      state.messages.push({
+        id: draftRequestId(),
+        kind: 'user',
+        text,
+        ...(shownInChat ? { shownInChat } : {}),
+      })
       state.text = ''
       say(canConfirm.value ? '核对后，请点账单里的「确认记账」。' : '请告诉我要记的收支，或先处理当前账单。')
       return
@@ -231,7 +237,8 @@ export function useLedgerDraft(client: DraftCloud) {
     const request = { draftId: state.view?.draft.id || draftRequestId(), requestId: draftRequestId() }
     const messageId = retryId || draftRequestId()
     active = request
-    if (!retryId) state.messages.push({ id: messageId, kind: 'user', text })
+    if (!retryId)
+      state.messages.push({ id: messageId, kind: 'user', text, ...(shownInChat ? { shownInChat } : {}) })
     state.text = ''
     state.failedMessage = ''
     state.activeCard = ''

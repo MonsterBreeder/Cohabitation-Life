@@ -1,6 +1,7 @@
-// 文件用途：限制聊天操作，串起睦录身份范围、模型理解和真实账目读取。
+// 文件用途：限制聊天操作，串起睦录身份范围、模型理解和真实账目及事项读取。
 const { randomUUID } = require('node:crypto')
 const { LedgerAiDomainError } = require('../ledger-ai/ledger-ai-domain')
+const { listCurrentTasks } = require('../task/task-domain')
 const { buildLifeChatLedgerAnswer } = require('./ledger-query')
 const { cardKey } = require('./credentials')
 const { beijingDay, ChatWriteError } = require('./chat-store')
@@ -10,7 +11,7 @@ const TOKEN = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const REFERENCE = /^R[1-9]\d{0,3}$/
 const ACTION_LABELS = {
   ledger_query: '查账', ledger_create: '记账', ledger_update: '修改账目',
-  task_create: '记事项', task_update: '修改事项', task_delete: '删除事项',
+  task_query: '查事项', task_create: '记事项', task_update: '修改事项', task_delete: '删除事项',
   footprint_create: '记足迹', footprint_update: '修改足迹', footprint_delete: '删除足迹',
 }
 
@@ -60,9 +61,30 @@ async function answerQuestion(item, state, ledger) {
   return { response: { ...answer, kind: 'answer', candidates, referenceVersion: state.revision + 1 }, references, countQuestion: true }
 }
 
+// 只有完整、无筛选条件的列表问句直接读取；含其他要求的原话继续正常理解。
+const CURRENT_TASK_QUERY = /^(?:(?:请|帮我)?(?:想)?(?:看(?:看|一下)?|查(?:看|查|一下)?)(?:当前|现在|目前)?(?:的)?(?:待办)?事项(?:列表)?|(?:我(?:们)?|家里)?(?:现在|目前|当前)?(?:已(?:经)?)?(?:记录了|记了|还有|有)(?:什么|哪些)(?:待办)?事项(?:了|吗)?|(?:当前|现在|目前)?(?:还有)?哪些待办(?:事项)?)[\s。？?！!]*$/u
+
+// 沿用首页的未结束列表和排序，只向聊天返回标题与截止日。
+async function answerTasks({ taskRepository, identityKey, householdId, now }) {
+  const { current: { priority, groups } } = await listCurrentTasks({ repository: taskRepository, identityKey, householdId, now })
+  const items = [...priority, ...groups.low_stock, ...groups.to_handle, ...groups.expiring]
+  const lines = items.map(({ title, dueDate }, index) => {
+    // 展示完整日期，避免跨年时误解截止日。
+    const deadline = dueDate ? ` · ${dueDate} 截止` : ''
+    return `${index + 1}. ${title}${deadline}`
+  })
+  const message = lines.length ? [`当前事项（${lines.length} 项）`, ...lines].join('\n') : '目前没有待办事项。'
+  return { response: { kind: 'answer', message, candidates: [] } }
+}
+
 // 新账沿用原草稿入口，其他写入建议由业务模块生成核对卡。
 async function handleSuggestion(item, state, dependencies) {
   if (item.action === 'ledger_query') return answerQuestion(item, state, dependencies.ledger)
+  if (item.action === 'task_query') {
+    return state.scope === 'all' || state.scope === 'task'
+      ? answerTasks(dependencies)
+      : { response: { kind: 'out_of_scope' } }
+  }
   if (item.action === 'ledger_create') return { response: { kind: 'ledger_draft', text: item.evidence } }
   return dependencies.mutations.prepare(item, state)
 }
@@ -122,10 +144,15 @@ async function ask(event, dependencies) {
   const { state, day, until } = reservation
   let result = { response: { kind: 'unavailable' } }
   try {
-    const references = await modelReferences(state, ledger, dependencies.mutations)
-    const timeoutMs = until - now()
-    if (timeoutMs <= 0) return { kind: 'expired' }
-    const decision = await interpret({ version: 1, scope: state.scope, text, day: state.day, references, context, timeoutMs })
+    let decision
+    if (CURRENT_TASK_QUERY.test(text)) {
+      decision = { kind: 'suggestions', suggestions: [{ action: 'task_query', evidence: text }] }
+    } else {
+      const references = await modelReferences(state, ledger, dependencies.mutations)
+      const timeoutMs = until - now()
+      if (timeoutMs <= 0) return { kind: 'expired' }
+      decision = await interpret({ version: 1, scope: state.scope, text, day: state.day, references, context, timeoutMs })
+    }
     if (decision.kind === 'suggestions' && decision.suggestions.length === 1) {
       const item = decision.suggestions[0]
       result = await handleSuggestion(item.action === 'ledger_create' ? { ...item, evidence: text } : item, state, dependencies)
