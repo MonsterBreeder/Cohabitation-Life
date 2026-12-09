@@ -14,6 +14,7 @@ const { createChatStore } = require('../../cloudfunctions/life-chat/chat-store')
 const { createChatCredentials } = require('../../cloudfunctions/life-chat/credentials')
 const { createChatLedger } = require('../../cloudfunctions/life-chat/ledger-repository')
 const { createChatMutations } = require('../../cloudfunctions/life-chat/mutations')
+const { createTaskRepository } = require('../../cloudfunctions/task/index')
 const { reservePreviewRequest } = require('../../cloudfunctions/life-chat/preview-usage')
 
 type Document = Record<string, any>
@@ -21,7 +22,7 @@ type Records = Map<string, Document>
 
 // 库替身模拟原事务提交、回滚与并发。业务和确认逻辑均使用真实函数。
 function isolatedDatabase() {
-  let records: Records = new Map()
+  const records: Records = new Map()
   let pending = Promise.resolve()
   const command = {
     all: (values: string[]) => (field: string[]) => values.every((value) => field?.includes(value)),
@@ -108,7 +109,9 @@ function isolatedDatabase() {
       const result = pending.then(async () => {
         const staged = structuredClone(records)
         const output = await work(access(staged))
-        records = staged
+        // 已创建的集合句柄会看到提交后的资料，与实际仓储一致。
+        records.clear()
+        for (const [key, row] of staged) records.set(key, row)
         return output
       })
       pending = result.then(
@@ -180,7 +183,17 @@ async function scenario() {
   const openapi = { security: { msgSecCheck: jest.fn().mockResolvedValue({ result: { suggest: 'pass' } }) } }
   const mutations = createChatMutations(db, { store, household, identityKey, openapi, openId: 'test', now })
   const ledger = createChatLedger(db, household, identityKey)
-  const deps = { store, now, ledger, mutations, credentials, interpret }
+  const deps = {
+    store,
+    now,
+    ledger,
+    mutations,
+    credentials,
+    interpret,
+    taskRepository: createTaskRepository(db),
+    identityKey,
+    householdId: household._id,
+  }
   const { sessionId } = await handleChat({ action: 'open', scope: 'all', consent: 1 }, deps)
   const call = (action: string, params = {}) => handleChat({ action, sessionId, ...params }, deps)
   const propose = (text: string, suggestion: Document) => {
@@ -189,6 +202,57 @@ async function scenario() {
   }
   return { db, rows, propose, call, interpret, deps, household }
 }
+
+test('截图中的事项问法直接读取当前家庭的未结束事项，空列表也直接回答', async () => {
+  const data = await scenario()
+  const { sessionId } = await handleChat({ action: 'open', scope: 'task', consent: 1 }, data.deps)
+  const ask = (text: string) =>
+    handleChat({ action: 'ask', sessionId, text, requestId: randomUUID() }, data.deps)
+  const task = {
+    type: 'to_handle',
+    status: 'pending',
+    title: '交电费',
+    dueDate: '2026-11-20',
+    householdId: 'home-one',
+  }
+  expect(await ask('我现在记录了什么事项了')).toMatchObject({ kind: 'answer', message: '目前没有待办事项。' })
+  await data.db.collection('tasks').doc('current').set({ data: task })
+  await data.db
+    .collection('tasks')
+    .doc('claimed')
+    .set({ data: { ...task, status: 'claimed', title: '领快递', dueDate: '2026-11-16' } })
+  await data.db
+    .collection('tasks')
+    .doc('deleted')
+    .set({ data: { ...task, title: '已删除', deletedAt: '2026-11-15' } })
+  await data.db
+    .collection('tasks')
+    .doc('done')
+    .set({ data: { ...task, title: '已完成', status: 'completed' } })
+  await data.db
+    .collection('tasks')
+    .doc('other')
+    .set({ data: { ...task, title: '其他家庭', householdId: 'home-two' } })
+  const result = {
+    kind: 'answer',
+    message: '当前事项（2 项）\n1. 领快递 · 2026-11-16 截止\n2. 交电费 · 2026-11-20 截止',
+    candidates: [],
+  }
+  expect(await ask('看当前的事项列表')).toEqual(result)
+  expect(data.interpret).not.toHaveBeenCalled()
+  expect(await data.propose('眼下都还要办些什么？', { action: 'task_query' })).toEqual(result)
+  expect(data.rows('tasks')).toHaveLength(5)
+  // 会话记住原家庭，不能用其他家庭的列表替换。
+  expect(
+    await handleChat(
+      { action: 'ask', sessionId, text: '看当前的事项列表', requestId: randomUUID() },
+      {
+        ...data.deps,
+        householdId: 'home-two',
+      },
+    ),
+  ).toEqual({ kind: 'forbidden' })
+})
 
 test('文字确认不执行保存，反复点击同一事项确认卡只产生一个记录和回执', async () => {
   const data = await scenario()

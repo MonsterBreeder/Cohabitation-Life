@@ -349,11 +349,13 @@ async function createTask(input, dependencies) {
 }
 
 async function listCurrentTasks(dependencies) {
-  const { identityKey, repository, now } = dependencies
+  const { identityKey, repository, now, householdId } = dependencies
   if (!identityKey || !repository) throw new TaskDomainError('TASK_INVALID_REQUEST')
   const homes = await repository.findHouseholdsByMemberKey(identityKey)
   if (homes.length === 0) throw new TaskDomainError('TASK_FORBIDDEN')
   if (homes.length > 1) throw new TaskDomainError('TASK_FORBIDDEN')
+  // 聊天已绑定进入时的家庭，重新查到的家庭不同就不能读取；首页没有这个限制条件。
+  if (householdId && homes[0]._id !== householdId) throw new TaskDomainError('TASK_FORBIDDEN')
 
   // 同一次列表计算只取一次当前时间，保证查询范围和逾期判断使用同一基准。
   const currentTime = now()
