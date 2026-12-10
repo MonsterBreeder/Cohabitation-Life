@@ -130,6 +130,7 @@
     <wd-cell
       v-for="(option, index) in result.options"
       :key="index"
+      :data-testid="`life-chat-choice-${index}`"
       :title="option"
       border
       :is-link="active && !busy"
@@ -176,6 +177,10 @@
   </view>
   <view v-else-if="notice" class="life-card life-card--message">
     <text>{{ notice }}</text>
+    <!-- 有签封的补问可以放弃当前一笔，继续此前剩下的修改。 -->
+    <view v-if="result.kind === 'clarify' && active" class="life-card__actions">
+      <wd-button size="small" variant="text" :disabled="busy" @click="emit('cancel')">取消这笔修改</wd-button>
+    </view>
   </view>
 </template>
 
