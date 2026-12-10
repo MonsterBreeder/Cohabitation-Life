@@ -5,10 +5,12 @@ const { listCurrentTasks } = require('../task/task-domain')
 const { buildLifeChatLedgerAnswer } = require('./ledger-query')
 const { cardKey } = require('./credentials')
 const { beijingDay, ChatWriteError } = require('./chat-store')
+const { LEDGER_DATE_REPLY, ledgerDate, explicitLedgerEdits, askLedgerDate } = require('./ledger-edit')
 
 const SCOPES = new Set(['all', 'ledger', 'task', 'footprint'])
 const TOKEN = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const REFERENCE = /^R[1-9]\d{0,3}$/
+const SHORT_CONFIRM = /^(?:是的|可以|好(?:的)?|确认(?:修改|新增|删除|保存|记账)?|删吧|改吧|保存|记吧)[。！!\s]*$/u
 const ACTION_LABELS = {
   ledger_query: '查账', ledger_create: '记账', ledger_update: '修改账目',
   task_query: '查事项', task_create: '记事项', task_update: '修改事项', task_delete: '删除事项',
@@ -86,7 +88,12 @@ async function handleSuggestion(item, state, dependencies) {
       : { response: { kind: 'out_of_scope' } }
   }
   if (item.action === 'ledger_create') return { response: { kind: 'ledger_draft', text: item.evidence } }
-  return dependencies.mutations.prepare(item, state)
+  try {
+    return await dependencies.mutations.prepare(item, state)
+  } catch (error) {
+    if (item.action === 'ledger_update' && error instanceof ChatWriteError && error.kind === 'narrow_scope') return askLedgerDate(item)
+    throw error
+  }
 }
 
 // 待选项显示原话片段；剩余项只在同一聊天继续时重新发出操作卡。
@@ -128,6 +135,32 @@ function failure(error, defaultKind) {
   return { kind: kinds[error?.code] || defaultKind }
 }
 
+// 补日期复用发送和取消流程，核对当前改账卡后直接查找账目。
+async function refineLedgerDate(event, text, dependencies) {
+  const { store, credentials } = dependencies
+  const opened = credentials.open(event.sessionId, event.continuation)
+  const state = opened && await store.session(event.sessionId)
+  const active = opened && cardKey(event.continuation)
+  if (!state || opened.purpose !== 'ledger_date') return { kind: 'expired' }
+  const day = ledgerDate(text, state.day)
+  if (!day) return state.active === active
+    ? { ...askLedgerDate(opened.item).response, credential: event.continuation }
+    : { kind: 'expired' }
+  const reservation = await store.begin(event.sessionId, event.requestId, active)
+  if (reservation.kind !== 'accepted') return reservation
+  let result
+  try {
+    const item = { ...opened.item, target: { ...opened.item.target, day } }
+    result = await handleSuggestion(item, reservation.state, dependencies)
+  } catch (error) {
+    result = { response: failure(error, 'unavailable') }
+  }
+  const { update, response } = publish(event.sessionId, reservation.state, result, credentials)
+  if (response.kind === 'unavailable') update.active = active
+  const committed = await store.finish(event.sessionId, event.requestId, reservation.day, update, false)
+  return committed.kind === 'finished' ? response : committed
+}
+
 // 本次理解只允许原文字和当前有效引用，结果等待实际会话核对才能返回。
 async function ask(event, dependencies) {
   const { store, now, interpret, ledger } = dependencies
@@ -135,7 +168,12 @@ async function ask(event, dependencies) {
   const context = event.context ?? []
   if (!TOKEN.test(event.requestId ?? '') || !text || text.length > 2_000 || !Array.isArray(context) ||
     context.length > 3 || context.some((line) => typeof line !== 'string' || !line.trim() || line.length > 600)) return { kind: 'invalid_request' }
-  if (/^(?:可以|好(?:的)?|确认(?:修改|新增|删除|保存|记账)?|删吧|改吧|保存|记吧)[。！! ]*$/.test(text)) {
+  if (event.continuation !== undefined && (typeof event.continuation !== 'string' || !event.continuation || event.continuation.length > 12_000)) return { kind: 'invalid_request' }
+  const shortConfirm = SHORT_CONFIRM.test(text)
+  if (event.continuation && (shortConfirm || LEDGER_DATE_REPLY.test(text) || /^(?:改账|修改账目)[。！!\s]*$/u.test(text))) {
+    return refineLedgerDate(event, text, dependencies)
+  }
+  if (shortConfirm) {
     const state = await store.session(event.sessionId)
     return state ? { kind: 'clarify', question: state.active ? '请在卡片上点击确认。' : '请说一下要处理哪条记录。' } : { kind: 'expired' }
   }
@@ -148,10 +186,16 @@ async function ask(event, dependencies) {
     if (CURRENT_TASK_QUERY.test(text)) {
       decision = { kind: 'suggestions', suggestions: [{ action: 'task_query', evidence: text }] }
     } else {
-      const references = await modelReferences(state, ledger, dependencies.mutations)
-      const timeoutMs = until - now()
-      if (timeoutMs <= 0) return { kind: 'expired' }
-      decision = await interpret({ version: 1, scope: state.scope, text, day: state.day, references, context, timeoutMs })
+      const edits = explicitLedgerEdits(text, state.day)
+      if (edits) decision = state.scope === 'all' || state.scope === 'ledger'
+        ? { kind: 'suggestions', suggestions: edits }
+        : { kind: 'out_of_scope' }
+      else {
+        const references = await modelReferences(state, ledger, dependencies.mutations)
+        const timeoutMs = until - now()
+        if (timeoutMs <= 0) return { kind: 'expired' }
+        decision = await interpret({ version: 1, scope: state.scope, text, day: state.day, references, context, timeoutMs })
+      }
     }
     if (decision.kind === 'suggestions' && decision.suggestions.length === 1) {
       const item = decision.suggestions[0]

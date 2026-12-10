@@ -59,7 +59,7 @@ export function useLifeChat(call: ReturnType<typeof createLifeChatClient>, readS
   let generation = 0
   let activeRequest = ''
   let closed = false
-  let retry: { text: string; id?: string } | undefined
+  let retry: { text: string; id?: string; continuation?: string } | undefined
 
   const canSend = computed(() => ready.value && !busy.value && !consenting.value && !pendingOperation.value)
 
@@ -117,6 +117,12 @@ export function useLifeChat(call: ReturnType<typeof createLifeChatClient>, readS
     const sameRequest = retry?.text === input
     const requestId = (sameRequest && retry?.id) || draftRequestId()
     const latest = [...messages.value].reverse().find((item) => item.result)?.result
+    // 补日期沿用当前改账卡的签封，重试只沿用同一句所用的签封。
+    const continuation = sameRequest
+      ? retry?.continuation
+      : latest?.kind === 'clarify' && latest.credential === activeCard.value
+        ? latest.credential
+        : undefined
     const context =
       latest?.kind === 'clarify'
         ? messages.value
@@ -129,9 +135,15 @@ export function useLifeChat(call: ReturnType<typeof createLifeChatClient>, readS
     activeRequest = requestId
     text.value = ''
     const shortConfirm =
-      /^(?:可以|好(?:的)?|确认(?:修改|新增|删除|保存|记账)?|删吧|改吧|保存|记吧)[。！! ]*$/.test(input)
+      /^(?:是的|可以|好(?:的)?|确认(?:修改|新增|删除|保存|记账)?|删吧|改吧|保存|记吧)[。！!\s]*$/u.test(input)
     if (!shortConfirm) activeCard.value = ''
-    const result = await call('ask', { sessionId, requestId, text: input, context })
+    const result = await call('ask', {
+      sessionId,
+      requestId,
+      text: input,
+      context,
+      ...(continuation ? { continuation } : {}),
+    })
     if (closed || generation !== stamp) return
     activeRequest = ''
     status.value = ''
@@ -139,7 +151,9 @@ export function useLifeChat(call: ReturnType<typeof createLifeChatClient>, readS
     const waitingForReply =
       result.kind === 'connection_interrupted' || (result.kind === 'duplicate' && result.state === 'running')
     const retainInput = waitingForReply || ['unavailable', 'busy', 'duplicate'].includes(result.kind)
-    retry = retainInput ? { text: input, id: waitingForReply ? requestId : undefined } : undefined
+    retry = retainInput
+      ? { text: input, id: waitingForReply ? requestId : undefined, continuation }
+      : undefined
     if (retry) {
       text.value = input
       error.value =

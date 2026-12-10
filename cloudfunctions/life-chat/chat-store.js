@@ -72,7 +72,7 @@ function createChatStore(db, { householdId, identityKey, maxRequests, preview = 
     },
 
     // 在网络前将发送和防重事实作为同一次事务登记。
-    async begin(sessionId, requestId) {
+    async begin(sessionId, requestId, expectedActive) {
       return db.runTransaction(async (tx) => {
         if (!await canAccess(tx)) return { kind: 'forbidden' }
         const sessionIdInDb = sessionKey(sessionId)
@@ -87,6 +87,8 @@ function createChatStore(db, { householdId, identityKey, maxRequests, preview = 
           return { kind: 'duplicate', state: requestState }
         }
         if (state.inFlight?.until > at) return { kind: 'busy' }
+        // 日期补充只能接续仍有效的原卡，迟到的补充不能撤掉较新的卡片。
+        if (expectedActive && state.active !== expectedActive) return { kind: 'expired' }
         const day = beijingDay(at)
         const dayId = key(dailyScope, householdId, day)
         const counter = await readDocument(usage(tx), dayId)

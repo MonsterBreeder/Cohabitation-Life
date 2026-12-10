@@ -10,6 +10,7 @@ const { checkText: checkTaskText } = require('../task/content-safety')
 const { checkText: checkFootprintText } = require('../footprint/content-safety')
 const { beijingDay, ChatWriteError, readDocument } = require('./chat-store')
 const { fingerprint } = require('./ledger-repository')
+const { askLedgerDate } = require('./ledger-edit')
 
 const COLLECTIONS = { ledger: 'ledgerEntries', task: 'tasks', footprint: 'footprintEntries' }
 const TITLES = { ledger_update: '修改账目', task_create: '新增事项', task_update: '修改事项', task_delete: '删除事项', footprint_create: '新增足迹', footprint_update: '修改足迹', footprint_delete: '删除足迹' }
@@ -65,8 +66,11 @@ function createChatMutations(db, { store, household, identityKey, openId, openap
       const record = source && await get(domain, source.id)
       return record && (!source.fingerprint || source.fingerprint === fingerprint(record)) ? [record] : []
     }
-    if (!target?.term && !target?.day) return []
+    const originalAmount = domain === 'ledger' && Number.isSafeInteger(target?.amountCents) && target.amountCents > 0 && target.amountCents <= 999_999_999 ? target.amountCents : undefined
+    if (!target?.term && !target?.day && originalAmount === undefined) return []
     const selector = { householdId, deletedAt: null }
+    // 先用原金额缩小数据库查询，再检查名称，避免今天的一笔账被历史账淹没。
+    if (originalAmount !== undefined) selector.amountCents = originalAmount
     if (target.day && domain === 'task') selector.dueDate = target.day
     if (target.day && domain === 'footprint') selector.visitedAt = target.day
     if (target.day && domain === 'ledger') {
@@ -106,11 +110,18 @@ function createChatMutations(db, { store, household, identityKey, openId, openap
     if (verb !== 'create') {
       const references = state.recentWrite ? [state.recentWrite, ...state.references] : state.references
       const matches = chosenId ? [await get(domain, chosenId)].filter(Boolean) : await locate(domain, item.target, references)
-      if (!matches.length) return item.target?.ref || chosenId ? { response: { kind: 'record_changed' } } : clarify('没找到这条记录，请补充名称或日期。')
+      if (!matches.length) {
+        if (item.target?.ref || chosenId) return { response: { kind: 'record_changed' } }
+        if (domain === 'ledger' && (item.target?.term || item.target?.amountCents)) {
+          return askLedgerDate(item, item.target.day ? '这天没找到符合线索的账。可以回复另一个日期，或重新描述要改的账。' : undefined)
+        }
+        return clarify('没找到这条记录，请补充名称或日期。')
+      }
       if (matches.length > 1) {
         return { response: { kind: 'choose_record', options: matches.map((match) => label(domain, match)) }, payload: { purpose: 'record', item, ids: matches.map((match) => match._id) } }
       }
       record = matches[0]
+      if (domain === 'ledger' && item.target?.amountCents !== undefined && record.amountCents !== item.target.amountCents) return { response: { kind: 'record_changed' } }
       if (domain === 'ledger' && (record.recorderMemberKey || record.payerMemberKey) !== identityKey) return { response: { kind: 'forbidden' } }
       if (domain === 'task' && !['pending', 'claimed'].includes(record.status)) return { response: { kind: 'terminal' } }
     }
