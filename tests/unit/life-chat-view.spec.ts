@@ -2,6 +2,45 @@
 import { useLifeChat } from '../../src/subpackages/ledger/life-chat/use-life-chat'
 import { createLifeChatClient, type LifeChatResult } from '../../src/services/life-chat-cloud'
 
+test('选中旧账后的日期补充和断线重试都带回本次改账卡', async () => {
+  // 日期消息需要回给当前改账卡。文字确认应让仍可用的账单卡保留。
+  const choices = { kind: 'choose_action', credential: 'choose-card' }
+  const datePrompt = {
+    kind: 'clarify',
+    credential: 'date-card',
+    remainingActions: { credential: 'next-card', count: 1 },
+  }
+  const confirmation = { kind: 'confirm', credential: 'write-card', operationId: 'draft-operation' }
+  const asks: Record<string, unknown>[] = []
+  const view = useLifeChat(
+    async (action, payload = {}) => {
+      if (action === 'status') return { kind: 'ready', version: 1 }
+      if (action === 'open') return { kind: 'opened', sessionId: 'fixture-session' }
+      if (action === 'choose') return datePrompt
+      asks.push(payload)
+      if (asks.length === 1) return choices
+      if (asks.length === 2) return { kind: 'connection_interrupted' }
+      if (asks.length === 3) return confirmation
+      return { kind: 'clarify', question: '请在卡片上点击确认。' }
+    },
+    () => 'ledger',
+  )
+  await view.initialize()
+  view.text.value = '地铁9.6改成4.8，小电驴1.98改成0.99'
+  await view.send(true)
+  await view.card('choose', choices, { index: 0 })
+  view.text.value = '今天的'
+  await view.send()
+  await view.send()
+  expect(asks[1]).toMatchObject({ text: '今天的', continuation: 'date-card' })
+  expect(asks[2]).toEqual(asks[1])
+  expect(view.remainingActions.value).toEqual(datePrompt.remainingActions)
+  view.text.value = '是的'
+  await view.send()
+  expect(view.activeCard.value).toBe('write-card')
+  expect(asks[3]).not.toHaveProperty('continuation')
+})
+
 test('首次输入等待用户同意，取消等待后迟到结果不恢复', async () => {
   let finish!: (result: LifeChatResult) => void
   const later = new Promise<LifeChatResult>((resolve) => {

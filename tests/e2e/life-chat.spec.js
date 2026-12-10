@@ -134,6 +134,22 @@ suite('睦录统一聊天', () => {
         if (data.action === 'ask' && data.text === '我现在记录了什么事项了') {
           return respond({ kind: 'answer', message: '当前事项（1 项）\n1. 交电费 · 2026-12-11 截止', candidates: [] })
         }
+        if (data.action === 'ask' && data.text === '地铁9.6改成4.8，小电驴1.98改成0.99') {
+          return respond({ kind: 'choose_action', credential: 'edit-choice', options: ['地铁9.6改成4.8', '小电驴1.98改成0.99'] })
+        }
+        if (data.action === 'choose' && data.credential === 'edit-choice' && data.index === 0) {
+          return respond({ kind: 'clarify', question: '请补充这笔账的日期。', credential: 'edit-date', remainingActions: { count: 1, credential: 'edit-remaining' } })
+        }
+        if (data.action === 'ask' && data.text === '今天的' && data.continuation === 'edit-date') {
+          return respond({ kind: 'confirm', action: 'update', title: '修改账目', label: '地铁',
+            fields: [{ label: '金额', before: '¥9.60', after: '¥4.80' }], credential: 'edit-confirm',
+            operationId: 'd72201d3-3ce0-4459-9e96-84c0a82cc042' })
+        }
+        if (data.action === 'ask' && data.text === '是的') return respond({ kind: 'clarify', question: '请在卡片上点击确认。' })
+        if (data.action === 'confirm' && data.credential === 'edit-confirm') {
+          fixture.writes++
+          return respond({ kind: 'saved', domain: 'ledger', action: 'update', id: 'fictional-subway-entry' })
+        }
         if (data.action === 'ask' && data.text.includes('32'))
           return respond({
             kind: 'confirm',
@@ -338,6 +354,31 @@ suite('睦录统一聊天', () => {
       const answer = await wait(page, '[data-testid="life-chat-answer"]')
       expect(await answer.text()).toContain('交电费 · 2026-12-11 截止')
       expect((await state()).actions).toEqual(['status', 'open', 'ask'])
+    } finally {
+      await program.navigateBack()
+    }
+  })
+
+  test('选中待改账目后补一句日期，仍能核对金额并继续处理剩余账目', async () => {
+    const page = await program.navigateTo('/subpackages/ledger/life-chat/index?scope=all')
+    try {
+      await ask(page, '地铁9.6改成4.8，小电驴1.98改成0.99')
+      await tap(page, 'life-chat-consent')
+      // 微信模拟器需要点 Wot 选项内部绑定点击事件的实际行。
+      const choice = await wait(page, '[data-testid="life-chat-choice-0"]')
+      const row = await choice.$('.wd-cell')
+      expect(row).toBeTruthy()
+      await row.tap()
+      expect(await (await wait(page, '.life-card--message')).text()).toContain('请补充这笔账的日期')
+      await ask(page, '今天的')
+      const card = await wait(page, '[data-testid="life-chat-confirm-card"]')
+      expect(await card.text()).toContain('9.60')
+      expect(await card.text()).toContain('4.80')
+      expect((await state()).writes).toBe(0)
+      await tap(page, 'life-chat-confirm')
+      await wait(page, '[data-testid="life-chat-saved"]')
+      await wait(page, '[data-testid="life-chat-resume"]')
+      expect((await state()).writes).toBe(1)
     } finally {
       await program.navigateBack()
     }

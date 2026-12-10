@@ -27,6 +27,11 @@ function isolatedDatabase() {
   const command = {
     all: (values: string[]) => (field: string[]) => values.every((value) => field?.includes(value)),
     in: (values: string[]) => (field: string) => values.includes(field),
+    // 模拟北京日期范围采用的两个 UTC 边界。
+    gte: (lower: string) => ({
+      and: (upper: (field: string) => boolean) => (field: string) => field >= lower && upper(field),
+    }),
+    lt: (upper: string) => (field: string) => field < upper,
     inc: (amount: number) => ({ increment: amount }),
     set: (replacement: unknown) => ({ replacement }),
   }
@@ -541,6 +546,141 @@ test('新旧问账合用当日次数，只发布当前家庭真实记录和现�
     .update({ data: { amountCents: 3200 } })
   expect(await data.call('source', { ref: 'R1', referenceVersion: 1 })).toEqual({ kind: 'record_changed' })
   expect(await data.propose('再查打车账', input)).toEqual({ kind: 'question_limit' })
+})
+
+// 为改账检查建立同日同名账目，只有原金额及日期同时匹配的记录才应出卡。
+async function ledgerEditScenario() {
+  const data = await scenario()
+  await data.db
+    .collection('ledgerCategories')
+    .doc('category_fixture')
+    .set({
+      data: { householdId: 'home-one', name: '交通', key: 'transport' },
+    })
+  const add = (id: string, note: string, amountCents: number, occurredAt = '2026-11-16T01:00:00.000Z') =>
+    data.db
+      .collection('ledgerEntries')
+      .doc(`ledger_${id}`)
+      .set({
+        data: {
+          householdId: 'home-one',
+          type: 'expense',
+          amountCents,
+          categoryId: 'category_fixture',
+          note,
+          occurredAt,
+          payerMemberKey: 'user_author',
+          recorderMemberKey: 'user_author',
+        },
+      })
+  return {
+    ...data,
+    add,
+    ask: (text: string, continuation?: string) =>
+      data.call('ask', { text, continuation, requestId: randomUUID() }),
+  }
+}
+
+test('截图两笔改账共用今天并按原金额找账，逐笔确认后才写入', async () => {
+  const data = await ledgerEditScenario()
+  await data.add('train', '地铁', 960)
+  await data.add('other-train', '地铁', 400)
+  await data.add('old-train', '地铁', 960, '2026-11-15T01:00:00.000Z')
+  await data.add('bike', '小电驴', 198)
+  await data.add('old-bike', '小电驴', 198, '2026-11-15T01:00:00.000Z')
+  // 截图里的旧理解遗漏日期和原金额，单靠名称无法区分这些记录。
+  data.interpret.mockResolvedValue({
+    kind: 'suggestions',
+    suggestions: [
+      {
+        action: 'ledger_update',
+        evidence: '今天地铁的9.6改成4.8',
+        target: { term: '地铁' },
+        changes: { amountCents: 480 },
+      },
+      {
+        action: 'ledger_update',
+        evidence: '小电驴1.98改成0.99',
+        target: { term: '小电驴' },
+        changes: { amountCents: 99 },
+      },
+    ],
+  })
+  const choices = await data.ask('今天地铁的9.6改成4.8，小电驴1.98改成0.99')
+  expect(choices).toMatchObject({
+    kind: 'choose_action',
+    options: [expect.stringContaining('地铁'), expect.stringContaining('小电驴')],
+  })
+  const first = await data.call('choose', { credential: choices.credential, index: 0 })
+  expect(first).toMatchObject({
+    kind: 'confirm',
+    fields: [{ label: '金额', before: '¥9.60', after: '¥4.80' }],
+  })
+  expect(await data.ask('是的')).toMatchObject({ kind: 'clarify' })
+  expect(data.rows('ledgerEntries').map((row) => row.amountCents)).toEqual([960, 400, 960, 198, 198])
+  expect(await data.call('confirm', { credential: first.credential })).toMatchObject({
+    kind: 'saved',
+    id: 'ledger_train',
+  })
+  const next = await data.call('resume_actions', { credential: first.remainingActions.credential })
+  const second = await data.call('choose', { credential: next.credential, index: 0 })
+  expect(second).toMatchObject({
+    kind: 'confirm',
+    fields: [{ label: '金额', before: '¥1.98', after: '¥0.99' }],
+  })
+  expect(await data.call('confirm', { credential: second.credential })).toMatchObject({
+    kind: 'saved',
+    id: 'ledger_bike',
+  })
+  expect(data.rows('ledgerEntries').map((row) => row.amountCents)).toEqual([480, 400, 960, 99, 198])
+  expect(data.interpret).not.toHaveBeenCalled()
+})
+
+test('范围过大时补一句今天的，会接上刚选中的改账并保留另一笔', async () => {
+  const data = await ledgerEditScenario()
+  await data.add('train', '地铁', 960)
+  await data.add('bike', '小电驴', 198)
+  // 相同原金额的历史账超过读取上限，补日期后才可安全定位。
+  for (let index = 0; index < 100; index++)
+    await data.add(`old-${index}`, '地铁', 960, '2026-11-15T01:00:00.000Z')
+  data.interpret.mockResolvedValue({
+    kind: 'suggestions',
+    suggestions: [
+      {
+        action: 'ledger_update',
+        evidence: '地铁9.6改成4.8',
+        target: { term: '地铁' },
+        changes: { amountCents: 480 },
+      },
+      {
+        action: 'ledger_update',
+        evidence: '小电驴1.98改成0.99',
+        target: { term: '小电驴' },
+        changes: { amountCents: 99 },
+      },
+    ],
+  })
+  const choices = await data.ask('地铁9.6改成4.8，小电驴1.98改成0.99')
+  const clarification = await data.call('choose', { credential: choices.credential, index: 0 })
+  expect(clarification).toMatchObject({
+    kind: 'clarify',
+    credential: expect.any(String),
+    remainingActions: { count: 1 },
+  })
+  expect(await data.ask('今天的', choices.credential)).toEqual({ kind: 'expired' })
+  const first = await data.ask('今天的', clarification.credential)
+  expect(first).toMatchObject({
+    kind: 'confirm',
+    fields: [{ label: '金额', before: '¥9.60', after: '¥4.80' }],
+  })
+  expect(await data.ask('今天的', clarification.credential)).toEqual({ kind: 'expired' })
+  expect(await data.call('confirm', { credential: first.credential })).toMatchObject({
+    kind: 'saved',
+    id: 'ledger_train',
+  })
+  const next = await data.call('resume_actions', { credential: clarification.remainingActions.credential })
+  expect(next).toMatchObject({ kind: 'choose_action', options: [expect.stringContaining('小电驴')] })
+  expect(data.interpret).not.toHaveBeenCalled()
 })
 
 test('旧账修改保留凭证，只给原记账人出卡，停止的未知操作不能补写', async () => {
