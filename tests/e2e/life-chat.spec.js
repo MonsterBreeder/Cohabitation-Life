@@ -108,6 +108,8 @@ suite('睦录统一聊天', () => {
           if (data.action === 'getDraftAvailability') return respond({ status: 'DRAFT_AVAILABILITY', available: true })
           if (data.action === 'listBatches') return respond({ status: 'BATCH_LIST', batches: [] })
           if (data.action === 'understandDraft') {
+            // 仅在检查按钮位置时暂停虚构回复，避免页面瞬间跳到确认卡。
+            if (fixture.holdDraft) await fixture.holdDraft
             const day = '2026-12-06'
             return respond({
               status: 'DRAFT_READY', sealed: 'fixture-sealed', question: '',
@@ -275,6 +277,36 @@ suite('睦录统一聊天', () => {
     }))
   }
 
+  // 从实际记账表单进入，避免入口再次把例句当成用户自己的话。
+  test('一句话记多笔打开空白输入框，点选或手写的内容都能一键清空', async () => {
+    // 保留原表单页面以便检查实际跳转。
+    const form = await program.navigateTo('/subpackages/ledger/ledger-add/index')
+    try {
+      // 点击入口实际绑定事件的单元格。
+      const entry = await wait(form, '[data-testid="ledger-add-smart"]')
+      await (await entry.$('.wd-cell')).tap()
+      // 等待账本助手就绪后检查首次显示的文字。
+      const page = await waitForPath('subpackages/ledger/life-chat/index')
+      // 同一输入框应在清空后继续接受手动输入。
+      const input = await wait(page, 'textarea')
+      expect(await input.property('value')).toBe('')
+      await (await wait(page, '.life-chat-welcome__row')).tap()
+      expect(await input.property('value')).toBe('本月餐饮花了多少')
+      // 小程序的跨组件更新需要等待原生输入框完成回显。
+      await (await wait(page, '.draft-composer__clear')).tap()
+      await page.waitFor(350)
+      expect(await input.property('value')).toBe('')
+      await input.input('地铁 3 元')
+      await (await wait(page, '.draft-composer__clear')).tap()
+      await page.waitFor(350)
+      expect(await input.property('value')).toBe('')
+      expect(await state()).toEqual({ actions: ['status'], writes: 0 })
+    } finally {
+      if ((await program.currentPage())?.path.includes('life-chat')) await program.navigateBack()
+      await program.navigateBack()
+    }
+  }, 30_000)
+
   test('开场例句在微信端完整显示，点按只填入输入框', async () => {
     const page = await program.navigateTo('/subpackages/ledger/life-chat/index?scope=all')
     try {
@@ -328,6 +360,50 @@ suite('睦录统一聊天', () => {
       await program.screenshot({ path: process.env.MULU_LIFE_CHAT_SCREENSHOT })
     await program.navigateBack()
   }, 45_000)
+
+  // 比较实际布局，防止取消按钮再次出现在整理提示上方。
+  test('取消整理紧跟在进度下方，取消后不再显示待确认账单', async () => {
+    // 用独立页面隔开其他场景的记账草稿。
+    const page = await program.navigateTo('/subpackages/ledger/life-chat/index?scope=ledger')
+    try {
+      // 保留恢复入口，让取消后仍能收到原回复。
+      await program.evaluate(() => {
+        // 只暂停本场景的整理操作。
+        const fixture = getApp().__lifeChatFixture
+        fixture.holdDraft = new Promise((resolve) => {
+          fixture.releaseDraft = resolve
+        })
+      })
+      await ask(page, '小电驴花了1.88，地铁花了3')
+      await tap(page, 'life-chat-consent')
+      // 用实际按钮和提示的边界检查上下关系。
+      const cancel = await (await wait(page, '[data-testid="life-chat-cancel-draft"]')).$('button')
+      const progress = await wait(page, '[data-testid="life-chat-progress"]')
+      expect((await cancel.offset()).top + 1).toBeGreaterThanOrEqual(
+        (await progress.offset()).top + (await progress.size()).height,
+      )
+      await cancel.tap()
+      // 微信先派发组件点击事件，等页面实际发出取消后再让原回复到达。
+      await page.waitFor(500)
+      expect(await program.evaluate(() => getApp().__lifeChatFixture.calls)).toContain(
+        'ledgerBookkeeping:cancelDraft',
+      )
+      await program.evaluate(() => getApp().__lifeChatFixture.releaseDraft())
+      await page.waitFor(300)
+      expect(await page.$('.life-chat__progress')).toBeNull()
+      expect(Boolean(await find(page, '[data-testid="smart-draft-confirm"]'))).toBe(false)
+      expect((await state()).writes).toBe(0)
+    } finally {
+      // 检查中断时也解除暂停，避免影响后续页面。
+      await program.evaluate(() => {
+        const fixture = getApp().__lifeChatFixture
+        fixture.releaseDraft?.()
+        delete fixture.releaseDraft
+        delete fixture.holdDraft
+      })
+      await program.navigateBack()
+    }
+  }, 30_000)
 
   test('记账首句只显示一次，可以直接核对两笔消费', async () => {
     const page = await program.navigateTo('/subpackages/ledger/life-chat/index?scope=all')

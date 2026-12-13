@@ -352,13 +352,11 @@ const saveState = computed(() => describeSaveButton(errors.value, isSaving.value
 
 const isEditMode = ref(false)
 const showSmartAdd = computed(() => !isEditMode.value && householdStore.optionalEntriesEnabled)
-/** 进入账本分包内的独立整理页，原手动输入不清空。 */
+/** 与账本入口一样打开空白输入框，返回时保留手动表单。 */
 function openSmartAdd(): void {
   if (isBusy.value || !showSmartAdd.value) return
   uni.navigateTo({
-    url: lifeChatEnabled
-      ? lifeChatUrl('ledger', 'ledger-create')
-      : '/subpackages/ledger/ledger-smart-add/index',
+    url: lifeChatEnabled ? lifeChatUrl('ledger') : '/subpackages/ledger/ledger-smart-add/index',
   })
 }
 const editingEntryId = ref<string | null>(null)
