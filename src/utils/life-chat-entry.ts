@@ -15,7 +15,10 @@ export const lifeChatPreview = import.meta.env.VITE_MULU_LIFE_CHAT_PREVIEW === '
 export const lifeChatPresented = shallowRef(false)
 // #endif
 
-/** 只有固定的栏目会被带到聊天页，原表单的数据不会进入路由。 */
-export function lifeChatUrl(scope: LifeChatScope, example?: 'ledger-create'): string {
-  return `/subpackages/ledger/life-chat/index?scope=${scope}${example ? `&example=${example}` : ''}`
+/** 入口只传栏目，例句由用户在聊天页点选。 */
+export function lifeChatUrl(
+  /** 决定聊天标题和开场例句的栏目。 */
+  scope: LifeChatScope,
+): string {
+  return `/subpackages/ledger/life-chat/index?scope=${scope}`
 }
