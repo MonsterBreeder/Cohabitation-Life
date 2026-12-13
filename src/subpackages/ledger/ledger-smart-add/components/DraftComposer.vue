@@ -17,6 +17,17 @@
         @keyboardheightchange="keyboardChanged"
         @confirm="send"
       />
+      <!-- 沿用 Wot 输入框的清除图标，扩大点按范围，只清除当前未发送的文字。 -->
+      <view
+        v-if="text && !disabled"
+        class="draft-composer__clear"
+        role="button"
+        aria-label="清空输入"
+        data-testid="smart-draft-clear"
+        @click="emit('text', '')"
+      >
+        <wd-icon name="close-circle" size="36rpx" color="#788780" />
+      </view>
     </view>
     <wd-button
       size="medium"
@@ -59,6 +70,9 @@ function keyboardChanged(event: { detail: { height: number } }) {
   gap: 16rpx;
   align-items: flex-end;
   &__field {
+    // 清除图标在输入框内单独占位，长句不会被遮住。
+    display: flex;
+    align-items: center;
     min-width: 0;
     flex: 1;
     background: #f5f7f2;
@@ -66,9 +80,19 @@ function keyboardChanged(event: { detail: { height: number } }) {
     border-radius: $brand-radius-input;
     overflow: hidden;
   }
+  // 整个右侧空白区均可点按，无需瞄准小叉号。
+  &__clear {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    align-self: stretch;
+    flex: 0 0 76rpx;
+  }
   /* 两行输入随字号留足高度，长句在文本域内继续滚动。 */
   &__textarea {
-    width: 100%;
+    flex: 1;
+    min-width: 0;
+    width: 0;
     height: 88rpx;
     padding: 12rpx 20rpx;
     box-sizing: border-box;

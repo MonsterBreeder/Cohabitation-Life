@@ -111,22 +111,6 @@
               </wd-button>
             </view>
             <wd-button
-              v-if="ledgerState.phase === 'understanding'"
-              size="small"
-              variant="text"
-              @click="ledger.cancelUnderstanding()"
-            >
-              取消整理
-            </wd-button>
-            <wd-button
-              v-if="ledgerState.phase === 'saving' && !ledgerState.stopped"
-              size="small"
-              variant="text"
-              @click="ledger.stop()"
-            >
-              停止后续保存
-            </wd-button>
-            <wd-button
               v-if="!ledgerBusy && !ledgerState.preparePending"
               size="small"
               variant="text"
@@ -143,20 +127,38 @@
             </wd-button>
             <wd-button size="small" variant="text" @click="consenting = false">暂不发送</wd-button>
           </view>
-          <view v-if="activity" class="life-chat__message" role="status">
-            <view class="life-chat__progress" data-testid="life-chat-progress">
+          <!-- 进度和对应操作一起显示，按钮始终跟在当前提示下方。 -->
+          <view v-if="activity" class="life-chat__message life-chat__message--progress">
+            <view class="life-chat__progress" role="status" data-testid="life-chat-progress">
               <wd-loading color="#267A5A" size="32rpx" />
               <text>{{ activity }}</text>
             </view>
+            <wd-button
+              v-if="status === '正在处理这条消息…'"
+              size="small"
+              variant="text"
+              @click="chat.cancelWait"
+            >
+              取消处理
+            </wd-button>
+            <wd-button
+              v-else-if="ledger && ledgerState?.phase === 'understanding'"
+              data-testid="life-chat-cancel-draft"
+              size="small"
+              variant="text"
+              @click="ledger.cancelUnderstanding()"
+            >
+              取消整理
+            </wd-button>
+            <wd-button
+              v-else-if="ledger && ledgerState?.phase === 'saving' && !ledgerState.stopped"
+              size="small"
+              variant="text"
+              @click="ledger.stop()"
+            >
+              停止后续保存
+            </wd-button>
           </view>
-          <wd-button
-            v-if="status === '正在处理这条消息…'"
-            size="small"
-            variant="text"
-            @click="chat.cancelWait"
-          >
-            取消处理
-          </wd-button>
           <view v-if="error" class="life-chat__notice life-chat__notice--error" role="alert">
             <text>{{ error }}</text>
           </view>
@@ -460,7 +462,6 @@ onLoad(async (query) => {
   // #endif
   if (query?.scope === 'ledger' || query?.scope === 'task' || query?.scope === 'footprint')
     scope.value = query.scope
-  if (query?.example === 'ledger-create' && scope.value === 'ledger') text.value = '昨天我午饭花了 50 元'
   uni.setNavigationBarTitle({
     title: { all: '睦录助手', ledger: '账本助手', task: '事项助手', footprint: '足迹助手' }[scope.value],
   })
@@ -536,6 +537,11 @@ watch(
     flex-direction: column;
     align-items: stretch;
     margin-bottom: 22rpx;
+    // 操作与进度气泡左对齐，避免横跨整行。
+    &--progress {
+      align-items: flex-start;
+      gap: 8rpx;
+    }
   }
   &__sender {
     display: flex;
